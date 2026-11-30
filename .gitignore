@@ -1,2 +1,10 @@
 node_modules/
 .env
+
+# Local migration/deployment settings
+.env*
+!.env.example
+.vercel/
+.netlify/
+node_modules/
+dist/
