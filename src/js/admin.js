@@ -3,24 +3,50 @@ import { CONTENT_MAP, PAGE_LABELS, getAllEntries } from './content-map.js';
 
 // ----- 認証状態管理 -----
 let currentUser = null;
+let authRevision = 0;
+let authTimer;
 
 async function checkAuth() {
-  const { data: { session } } = await supabase.auth.getSession();
-  if (session) {
-    currentUser = session.user;
-    showAdminPanel();
-  } else {
+  const revision = ++authRevision;
+  try {
+    const { data: { user }, error } = await supabase.auth.getUser();
+    if (revision !== authRevision) return;
+    if (error || !user) {
+      currentUser = null;
+      showLoginForm();
+      return;
+    }
+    const { data: membership, error: membershipError } = await supabase
+      .schema('public').from('site_memberships').select('role')
+      .eq('user_id', user.id).eq('site_key', 'ichinoseki_bousai')
+      .eq('role', 'editor').maybeSingle();
+    if (revision !== authRevision) return;
+    if (membershipError || !membership) {
+      currentUser = null;
+      showLoginForm();
+      showAdminError('このサイトの編集権限を確認できませんでした。');
+      return;
+    }
+    const alreadyVisible = currentUser?.id === user.id;
+    currentUser = user;
+    if (!alreadyVisible) showAdminPanel();
+  } catch {
+    if (revision !== authRevision) return;
+    currentUser = null;
     showLoginForm();
+    showAdminError('認証の確認に失敗しました。もう一度ログインしてください。');
   }
 }
 
 supabase.auth.onAuthStateChange((_event, session) => {
-  if (session) {
-    currentUser = session.user;
-    showAdminPanel();
-  } else {
+  ++authRevision;
+  clearTimeout(authTimer);
+  if (!session) {
     currentUser = null;
     showLoginForm();
+  } else {
+    // Run API calls outside the Auth callback lock; preserve unsaved edits on refresh.
+    authTimer = setTimeout(() => { void checkAuth(); }, 0);
   }
 });
 
@@ -58,7 +84,7 @@ async function handleLogin() {
 }
 
 async function handleLogout() {
-  await supabase.auth.signOut();
+  await supabase.auth.signOut({ scope: 'local' });
 }
 
 function showAdminError(msg) {
